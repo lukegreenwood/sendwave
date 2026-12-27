@@ -1,13 +1,16 @@
-import {createTranslator, isValidLanguageCode, type Translator} from '@plunk/shared';
-import type {SnoozeDuration} from '@plunk/types';
+import {type ContactSchemas, createTranslator, matchLanguage, type Translator} from '@plunk/shared';
+import type {PublicContact, SnoozeDuration} from '@plunk/types';
 import {Button, Card, IconSpinner, Skeleton} from '@plunk/ui';
 import {AlertCircle, Clock} from 'lucide-react';
 import Image from 'next/image';
+import {useRouter} from 'next/router';
 import React, {useEffect, useId, useRef, useState} from 'react';
 
 import {LANDING_URI} from '../../lib/constants';
 import {network} from '../../lib/network';
-import {type ContactInfo, SNOOZE_OPTIONS, snoozeDurationLabel} from '../../lib/snooze';
+import {type PublicPage, publicPagePath} from '../../lib/publicPages';
+import {SNOOZE_OPTIONS, snoozeDurationLabel} from '../../lib/snooze';
+import {sourceEmailQuery, withSourceEmail} from '../../lib/sourceEmail';
 
 /**
  * Shared pieces of the recipient-facing list-management pages: `/unsubscribe`, `/subscribe`
@@ -21,13 +24,29 @@ import {type ContactInfo, SNOOZE_OPTIONS, snoozeDurationLabel} from '../../lib/s
 
 type RecipientState =
   | {status: 'loading'}
-  | {status: 'error'; message: string; translator: Translator}
-  | {status: 'ready'; contact: ContactInfo; translator: Translator};
+  | {status: 'error'; translator: Translator}
+  | {status: 'ready'; contact: PublicContact; translator: Translator};
+
+type SubscriptionAction = 'subscribe' | 'unsubscribe' | 'snooze';
+
+/** The recipient a page is about, and what they can do about their subscription. */
+interface Recipient {
+  contact: PublicContact;
+  translator: Translator;
+  /** The change being made, if any. */
+  pending: SubscriptionAction | null;
+  /** Why the last change didn't work, in the recipient's language. */
+  error: string | null;
+  subscribe: () => Promise<void>;
+  unsubscribe: () => Promise<void>;
+  snooze: (duration: SnoozeDuration) => Promise<void>;
+  /** Opens another of these pages for the same recipient. */
+  goTo: (page: PublicPage) => void;
+}
 
 /**
  * Best guess at a recipient's language when the contact -- which normally carries it -- could
- * not be loaded. Tries the browser's preferred languages, exact tag first (`zh-HK`), then the
- * base language (`nl-BE` -> `nl`), and settles on English.
+ * not be loaded: the first of the browser's preferred languages that we support, else English.
  */
 function browserLanguage(): string {
   if (typeof navigator === 'undefined') {
@@ -38,9 +57,8 @@ function browserLanguage(): string {
 
   for (const tag of preferred) {
     if (!tag) continue;
-    if (isValidLanguageCode(tag)) return tag;
-    const base = tag.split('-')[0];
-    if (base && isValidLanguageCode(base)) return base;
+    const language = matchLanguage(tag);
+    if (language) return language;
   }
 
   return 'en';
@@ -50,33 +68,26 @@ function browserLanguage(): string {
  * Load the contact and a translator for their language.
  *
  * The translator is loaded even when the contact is not: the language comes from the contact,
- * so a failed lookup used to leave the translator unset forever, and the page sat on its
- * loading state instead of ever reporting the error. A failure now falls back to the browser's
- * language.
- *
- * The error shown is always translated copy, never the server's message. Those are English
- * developer text ("Contact not found", "Failed to fetch") and mean nothing to a recipient
- * reading the page in Japanese.
+ * so without a fallback a failed lookup would leave the page on its loading state instead of
+ * reporting the error. A failure falls back to the browser's language.
  */
-export function useRecipient(id: string | string[] | undefined) {
+function useRecipient(id: string | undefined) {
   const [state, setState] = useState<RecipientState>({status: 'loading'});
 
   useEffect(() => {
-    if (!id || typeof id !== 'string') return;
+    if (!id) return;
 
     let cancelled = false;
 
     const load = async () => {
+      let next: RecipientState;
       try {
-        const contact = await network.fetch<ContactInfo>('GET', `/contacts/public/${id}`);
-        const translator = await createTranslator(contact.language || 'en');
-        if (!cancelled) setState({status: 'ready', contact, translator});
+        const contact = await network.fetch<PublicContact>('GET', `/contacts/public/${id}`);
+        next = {status: 'ready', contact, translator: await createTranslator(contact.language || 'en')};
       } catch {
-        const translator = await createTranslator(browserLanguage());
-        if (!cancelled) {
-          setState({status: 'error', message: translator.t('pages.common.loadFailed'), translator});
-        }
+        next = {status: 'error', translator: await createTranslator(browserLanguage())};
       }
+      if (!cancelled) setState(next);
     };
 
     void load();
@@ -87,7 +98,7 @@ export function useRecipient(id: string | string[] | undefined) {
   }, [id]);
 
   /** Replace the contact after an action, keeping fields the action response omits. */
-  const updateContact = (next: Partial<ContactInfo>) => {
+  const updateContact = (next: Partial<PublicContact>) => {
     setState(prev => (prev.status === 'ready' ? {...prev, contact: {...prev.contact, ...next}} : prev));
   };
 
@@ -95,11 +106,76 @@ export function useRecipient(id: string | string[] | undefined) {
 }
 
 /**
- * Which hosted page a visitor followed the Plunk attribution from. Sent as `?ref=` on the link to
- * the marketing site, matching the `?ref=badge` the email footer badge uses, so each surface can
- * be told apart in analytics.
+ * One of the recipient-facing pages: loads who it is about, then shows `children` for them.
+ *
+ * The errors shown are always translated copy, never the server's message. Those are English
+ * developer text ("Contact not found", "Failed to fetch") and mean nothing to a recipient
+ * reading the page in Japanese.
  */
-export type RecipientPage = 'unsubscribe' | 'subscribe' | 'manage';
+export function RecipientPage({
+  page,
+  children,
+}: {
+  page: PublicPage;
+  children: (recipient: Recipient) => React.ReactNode;
+}) {
+  const router = useRouter();
+  const id = router.query.id as string | undefined;
+  const {state, updateContact} = useRecipient(id);
+  const [pending, setPending] = useState<SubscriptionAction | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  if (!id || state.status === 'loading') {
+    return (
+      <RecipientShell page={page}>
+        <LoadingCard />
+      </RecipientShell>
+    );
+  }
+
+  const {translator} = state;
+
+  if (state.status === 'error') {
+    return (
+      <RecipientShell page={page} translator={translator}>
+        <ErrorCard translator={translator} message={translator.t('pages.common.loadFailed')} />
+      </RecipientShell>
+    );
+  }
+
+  const change = async (action: SubscriptionAction, body?: {duration: SnoozeDuration}) => {
+    setPending(action);
+    setFailed(false);
+    try {
+      updateContact(
+        await network.fetch<PublicContact, typeof ContactSchemas.snooze>(
+          'POST',
+          `/contacts/public/${id}/${action}${sourceEmailQuery(router.query)}`,
+          body,
+        ),
+      );
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return (
+    <RecipientShell page={page} translator={translator}>
+      {children({
+        contact: state.contact,
+        translator,
+        pending,
+        error: failed ? translator.t('pages.common.actionFailed') : null,
+        subscribe: () => change('subscribe'),
+        unsubscribe: () => change('unsubscribe'),
+        snooze: duration => change('snooze', {duration}),
+        goTo: next => void router.push(withSourceEmail(publicPagePath(next, id), router.query)),
+      })}
+    </RecipientShell>
+  );
+}
 
 /**
  * The page frame: dot-grid ground, a narrow centred column, the card, and the mail provider
@@ -114,20 +190,19 @@ export type RecipientPage = 'unsubscribe' | 'subscribe' | 'manage';
  * scroll containers). A plain full-height wrapper would clip the card on a short phone screen
  * as soon as the snooze durations expand.
  */
-export function RecipientShell({
+function RecipientShell({
   page,
   translator,
-  loading = false,
   children,
 }: {
-  page: RecipientPage;
+  page: PublicPage;
   /** Needed for the provider attribution; absent while the contact (and so its language) loads. */
   translator?: Translator;
-  loading?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div
+      dir={translator?.dir}
       className="fixed inset-0 overflow-y-auto bg-neutral-50"
       style={{
         backgroundImage: 'radial-gradient(#e5e7eb 1px, transparent 1px)',
@@ -136,7 +211,7 @@ export function RecipientShell({
     >
       <main className="flex min-h-full items-center justify-center px-4 py-12">
         <div className="flex w-full max-w-md flex-col gap-4">
-          <Card aria-busy={loading || undefined}>{children}</Card>
+          <Card aria-busy={!translator || undefined}>{children}</Card>
           {translator ? <ProviderAttribution translator={translator} page={page} /> : null}
         </div>
       </main>
@@ -151,9 +226,11 @@ export function RecipientShell({
  *
  * The sentence is translated with a `{provider}` placeholder so each language keeps its own word
  * order (Japanese puts the name first). The link carries `ref` for attribution and `noreferrer`,
- * because the page URL holds the contact id, which is the only credential these pages require.
+ * because the page URL holds the contact id, which is the only credential these pages require. The
+ * value matches the `?ref=badge` the email footer badge uses, so each surface can be told apart in
+ * analytics.
  */
-function ProviderAttribution({translator, page}: {translator: Translator; page: RecipientPage}) {
+function ProviderAttribution({translator, page}: {translator: Translator; page: PublicPage}) {
   const href = new URL(LANDING_URI);
   href.searchParams.set('ref', page);
 
@@ -190,11 +267,11 @@ export function CardIntro({title, children}: {title: string; children: React.Rea
 /**
  * Render a translated sentence with its placeholders emphasised.
  *
- * The sentences come from 16 locales with the placeholder in a different position in each, so
+ * The sentences come from every locale with the placeholder in a different position in each, so
  * the template is split on `{name}` rather than assuming word order. The email address is the
- * part a recipient checks ("is this my work address or my personal one?"), and it used to be
- * broken mid-word by the surrounding text wrapping. As an inline-block it moves to the next line
- * whole, and only breaks inside itself when it is longer than the line.
+ * part a recipient checks ("is this my work address or my personal one?"), so it is an
+ * inline-block: it moves to the next line whole, and only breaks inside itself when it is
+ * longer than the line.
  */
 export function RichText({template, values}: {template: string; values: Record<string, string>}) {
   const parts = template.split(/(\{\w+\})/g);
@@ -207,7 +284,12 @@ export function RichText({template, values}: {template: string; values: Record<s
 
         if (key && key in values) {
           return (
-            <span key={index} className="inline-block max-w-full font-medium [overflow-wrap:anywhere] text-neutral-900">
+            // "auto", because a Latin name or address in an Arabic sentence still reads left to right
+            <span
+              key={index}
+              dir="auto"
+              className="inline-block max-w-full font-medium [overflow-wrap:anywhere] text-neutral-900"
+            >
               {values[key]}
             </span>
           );
@@ -236,7 +318,9 @@ export function InlineError({message}: {message: string | null}) {
 /** The quiet strip along the bottom of a card, for the page's tertiary action. */
 export function CardFooterNote({children}: {children: React.ReactNode}) {
   return (
-    <div className="border-t border-neutral-200 bg-neutral-50/80 px-6 py-4 text-sm sm:px-8 text-neutral-600">{children}</div>
+    <div className="border-t border-neutral-200 bg-neutral-50/80 px-6 py-4 text-sm sm:px-8 text-neutral-600">
+      {children}
+    </div>
   );
 }
 
@@ -254,7 +338,7 @@ export function FooterAction({onClick, children}: {onClick: () => void; children
 }
 
 /** Card skeleton while the contact loads. Same geometry as the question state, so nothing jumps. */
-export function LoadingCard() {
+function LoadingCard() {
   return (
     <div className="flex flex-col gap-6 p-6 sm:p-8" aria-hidden="true">
       <div className="flex flex-col gap-2.5">
@@ -272,8 +356,7 @@ export function LoadingCard() {
  *
  * One treatment for every outcome -- subscribed, unsubscribed, snoozed -- varying only the icon,
  * so a recipient learns it once. The tile settles into place rather than popping from nothing:
- * it is visible from the first frame, and the old spring-from-zero left it blank wherever the
- * animation did not run.
+ * it is visible from the first frame, so it never sits blank where the animation does not run.
  */
 export function ResultState({
   icon: Icon,
@@ -295,7 +378,7 @@ export function ResultState({
 }
 
 /** Error card for a link that could not be resolved. */
-export function ErrorCard({translator, message}: {translator: Translator; message: string}) {
+function ErrorCard({translator, message}: {translator: Translator; message: string}) {
   return (
     <div className="flex flex-col gap-4 p-6 sm:p-8">
       <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-50 text-red-700 ring-1 ring-red-600/20 ring-inset">
@@ -365,7 +448,7 @@ export function SnoozePicker({
         ref={triggerRef}
         type="button"
         variant="ghost"
-        className={align === 'stretch' ? 'w-full text-neutral-700' : '-ml-3 text-neutral-700'}
+        className={align === 'stretch' ? 'w-full text-neutral-700' : '-ms-3 text-neutral-700'}
         disabled={disabled}
         aria-expanded={false}
         onClick={() => setOpen(true)}
@@ -377,11 +460,13 @@ export function SnoozePicker({
   }
 
   return (
-    <div role="group"
+    <div
+      role="group"
       aria-labelledby={promptId}
       // Under a primary button the open choice needs air to read as its own step; in a settings
       // row the row padding already provides it.
-      className={`animate-settle flex flex-col gap-3 ${align === 'stretch' ? 'pt-3' : ''}`}>
+      className={`animate-settle flex flex-col gap-3 ${align === 'stretch' ? 'pt-3' : ''}`}
+    >
       <div className="flex items-baseline justify-between gap-4">
         <p id={promptId} className="text-sm font-medium text-neutral-900">
           {translator.t('pages.snooze.prompt')}

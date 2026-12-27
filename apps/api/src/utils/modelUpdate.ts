@@ -30,12 +30,13 @@ export function buildUpdateData<T extends Record<string, unknown>>(
  */
 export function buildEmailFieldsUpdate(data: {
   name?: string;
-  description?: string;
+  description?: string | null;
   subject?: string;
   body?: string;
   from?: string;
   fromName?: string | null;
   replyTo?: string | null;
+  tracking?: boolean | null;
 }): Prisma.CampaignUpdateInput | Prisma.TemplateUpdateInput {
   return buildUpdateData(data) as Prisma.CampaignUpdateInput | Prisma.TemplateUpdateInput;
 }

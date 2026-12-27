@@ -150,6 +150,7 @@ const stepConfigShape = {
     .optional()
     .describe(
       'CONDITION (yes/no): value to compare against; equals is strict, so true ≠ "true". ' +
+        'greaterThan/lessThan compare numbers with numbers and text with text, so send 3, not "3". ' +
         'Omit for exists / notExists.',
     ),
   branches: z
@@ -740,10 +741,12 @@ export function registerWorkflowTools(ctx: ToolContext, client: PlunkClient): vo
                 : 'let contacts enter again after a previous run';
 
             const pending = requireConfirmation(
-              context as {mcpReq?: {inputResponses?: unknown}},
+              ctx,
+              context,
               'confirm_workflow_update',
               `Change enabled workflow "${workflow.name ?? id}" to ${change}? It can send up to ${emailSteps} ` +
                 'email(s) per contact. Sent emails cannot be recalled.',
+              `/workflows/${encodeURIComponent(id)}`,
             );
 
             if (pending) {
@@ -1347,10 +1350,12 @@ export function registerWorkflowTools(ctx: ToolContext, client: PlunkClient): vo
             const eventName = workflow.triggerConfig?.eventName ?? 'its trigger event';
 
             const pending = requireConfirmation(
-              context as {mcpReq?: {inputResponses?: unknown}},
+              ctx,
+              context,
               'confirm_workflow_enable',
               `Enable workflow "${workflow.name ?? id}"? Every contact who triggers "${eventName}" from now on ` +
                 `will enter it and can receive up to ${emailSteps} email(s). Sent emails cannot be recalled.`,
+              `/workflows/${encodeURIComponent(id)}`,
             );
 
             if (pending) {
@@ -1414,10 +1419,12 @@ export function registerWorkflowTools(ctx: ToolContext, client: PlunkClient): vo
 
         if (emailSteps > 0) {
           const pending = requireConfirmation(
-            context as {mcpReq?: {inputResponses?: unknown}},
+            ctx,
+            context,
             'confirm_workflow_start',
             `Start workflow "${workflow.name ?? id}" for ${resolved.label} now? They can receive up to ` +
               `${emailSteps} email(s). Sent emails cannot be recalled.`,
+            `/workflows/${encodeURIComponent(id)}`,
           );
 
           if (pending) {

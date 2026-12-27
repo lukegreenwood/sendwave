@@ -30,8 +30,7 @@ interface Campaign {
  * `GET /campaigns` returns the page unwrapped. Reading through the envelope in
  * one place keeps that inconsistency out of the individual tools — and matters
  * for more than tidiness: the send confirmation reads the recipient count off
- * this object, and silently showed "its SEGMENT audience" for every campaign
- * while it was reading the envelope instead of the campaign.
+ * this object, so reading the envelope would show the wrong audience.
  */
 async function getCampaign(client: PlunkClient, id: string): Promise<Campaign> {
   const response = await client.request<Campaign | {success: boolean; data: Campaign}>({
@@ -203,10 +202,12 @@ export function registerCampaignTools(ctx: ToolContext, client: PlunkClient): vo
         const when = scheduledFor ? `scheduled for ${scheduledFor}` : 'sent immediately';
 
         const pending = requireConfirmation(
-          context as {mcpReq?: {inputResponses?: unknown}},
+          ctx,
+          context,
           'confirm_campaign_send',
           `Send campaign "${campaign.name ?? id}" (subject: "${campaign.subject ?? '—'}") to ${audience}? ` +
             `It will be ${when}. This cannot be undone.`,
+          `/campaigns/${encodeURIComponent(id)}`,
         );
 
         if (pending) {
@@ -312,11 +313,11 @@ export function registerCampaignTools(ctx: ToolContext, client: PlunkClient): vo
         '**NOT for:** Deleting a campaign, or for a campaign that has already finished — only',
         'SCHEDULED and SENDING campaigns can be cancelled, anything else returns a 400.',
         '',
-        '**Returns:** The campaign with `status: CANCELLED`.',
+        '**Returns:** What happened, and the campaign. If no email had gone out it returns to `DRAFT` and can be',
+        'edited and sent again. Otherwise it stays `CANCELLED`.',
         '',
-        '**Cancelling is one-way.** A cancelled campaign cannot be un-cancelled or resumed; it has to',
-        'be duplicated and sent again. For a campaign already SENDING, email that has gone out stays',
-        'out — cancelling only stops the remainder.',
+        '**Once email has gone out, cancelling is one-way.** That email stays out, only the remainder is',
+        'stopped, and the campaign cannot be resumed; it has to be duplicated and sent again.',
         '',
         '**Key trigger phrases:** "cancel the campaign", "stop the send", "call it off", "unschedule it"',
       ].join('\n'),
@@ -331,14 +332,12 @@ export function registerCampaignTools(ctx: ToolContext, client: PlunkClient): vo
     },
     async ({id}) =>
       runTool(async () => {
-        const result = unwrap(
-          await client.request<Campaign | {success: boolean; data: Campaign}>({
-            method: 'POST',
-            path: `/campaigns/${encodeURIComponent(id)}/cancel`,
-          }),
-        );
+        const {data, message} = await client.request<{data: Campaign; message: string}>({
+          method: 'POST',
+          path: `/campaigns/${encodeURIComponent(id)}/cancel`,
+        });
 
-        return jsonResult('Campaign cancelled. It cannot be resumed.', result);
+        return jsonResult(`${message}.`, data);
       }),
   );
 
@@ -352,12 +351,14 @@ export function registerCampaignTools(ctx: ToolContext, client: PlunkClient): vo
         '',
         '**NOT for:** Project-wide reporting across campaigns — this covers one campaign only.',
         '',
-        '**Returns:** `totalRecipients`, `sentCount`, `deliveredCount`, `openedCount`, `clickedCount`,',
+        '**Returns:** `totalRecipients`, `sentCount`, `untrackedCount`, `deliveredCount`, `openedCount`, `clickedCount`,',
         '`bouncedCount`, `complainedCount`, `unsubscribedCount`, plus `openRate`, `clickRate`,',
         '`bounceRate`, `deliveryRate`, `complaintRate` and `unsubscribeRate` as percentages.',
         '',
         '**Interpreting it:** rates are percentages of `sentCount`, not of `totalRecipients`, so a',
-        'campaign still sending will show rates against the portion sent so far. A campaign that has',
+        'campaign still sending will show rates against the portion sent so far. `openRate` and',
+        '`clickRate` leave out the `untrackedCount` emails sent without open and click tracking, and',
+        'are null when that is all of them: not measured, not that nobody opened it. A campaign that has',
         'not been sent returns zeroes rather than an error. `unsubscribedCount` counts deliberate',
         'opt-outs traced to this campaign, excluding the suppression that bounces and complaints',
         'cause; those are reported by `bouncedCount` and `complainedCount`.',

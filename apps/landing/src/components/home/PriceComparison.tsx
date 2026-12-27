@@ -1,46 +1,76 @@
-import {motion, useReducedMotion} from 'framer-motion';
+import {motion} from 'framer-motion';
 import React from 'react';
+import {EASE} from '../../lib/motion';
 
 /**
- * What everyone charges per email, drawn to scale.
+ * What a month of the same volume costs everywhere, drawn to scale. A monthly
+ * bill is a number readers know from their own invoices, where per-email
+ * prices make them count decimal places; the bar makes the multiple the first
+ * thing you see instead of the last thing you work out.
  *
- * The previous version of this listed four prices as four equal-weight lines of
- * text: $0.001, $0.004, $0.002, $0.003. Every one of those is "nought point
- * nought nought something", so the reader has to count decimal places to learn
- * the only thing the section is arguing — that the others cost two to four
- * times as much. A bar makes the multiple the first thing you see instead of
- * the last thing you work out.
- *
- * Plunk's bar is solid black and the rest are pale grey, so the comparison has a
- * subject. The multiples are stated as well as drawn, because "4x" is the
+ * Plunk's bar is solid black and the rest are pale grey, so the comparison has
+ * a subject. The multiples are stated as well as drawn, because "4x" is the
  * sentence a reader repeats to someone else and a bar length is not.
  */
 
 export interface PriceRow {
   name: string;
-  /** USD per email on the plan that matches Plunk's. */
-  price: number;
+  /** The monthly price of the cheapest plan that covers the compared volume, in `currency`. */
+  monthly: number;
+  /** Plunk bills in EUR; competitors publish USD prices, shown as published. */
+  currency: 'EUR' | 'USD';
   logo?: React.ReactNode;
 }
 
-export function PriceComparison({rows, note}: {rows: PriceRow[]; note: string}) {
-  const still = useReducedMotion();
-  const max = Math.max(...rows.map(r => r.price));
-  const base = Math.min(...rows.map(r => r.price));
+/**
+ * Bars and multiples compare in USD, so EUR rows are converted first. The ECB
+ * reference rate on 2026-12-21; the multiples on the page are only as current
+ * as this number, so update it when you update the prices.
+ */
+const USD_PER_EUR = 1.0707;
+
+const SYMBOL = {EUR: '€', USD: '$'} as const;
+
+function inUsd(row: PriceRow): number {
+  return row.currency === 'EUR' ? row.monthly * USD_PER_EUR : row.monthly;
+}
+
+/** "$20", but "$19.95" and "$26.50" when there are cents. */
+function formatPrice(row: PriceRow): string {
+  return `${SYMBOL[row.currency]}${Number.isInteger(row.monthly) ? row.monthly : row.monthly.toFixed(2)}`;
+}
+
+/** "2.5x", but "3x" rather than "3.0x". */
+function formatMultiple(multiple: number): string {
+  const rounded = Math.round(multiple * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}x`;
+}
+
+export function PriceComparison({rows}: {rows: PriceRow[]}) {
+  const max = Math.max(...rows.map(inUsd));
+  const base = Math.min(...rows.map(inUsd));
 
   return (
     <figure className={'flex flex-col gap-3'}>
       {rows.map((row, i) => {
-        const us = row.price === base;
-        const multiple = row.price / base;
+        const usd = inUsd(row);
+        const us = usd === base;
+        const multiple = usd / base;
         return (
+          // The row drives its bar: a bar starts at scaleX 0, so it has no area for
+          // its own in-view check, and on phones it sits inside the 15% margin.
           <motion.div
             key={row.name}
-            initial={still ? undefined : {opacity: 0, y: 8}}
-            whileInView={still ? undefined : {opacity: 1, y: 0}}
+            initial={'hidden'}
+            whileInView={'shown'}
             viewport={{once: true, margin: '-15%'}}
-            transition={{duration: 0.4, delay: still ? 0 : i * 0.09, ease: [0.22, 1, 0.36, 1]}}
-            className={'grid grid-cols-[7.5rem_1fr] items-center gap-4 sm:grid-cols-[9rem_1fr] sm:gap-5'}
+            variants={{
+              hidden: {opacity: 0, y: 8},
+              shown: {opacity: 1, y: 0, transition: {duration: 0.4, delay: i * 0.09, ease: EASE}},
+            }}
+            // On phones the name sits above its bar: beside it, the track is
+            // narrower than the space reserved for the readout and the bars collapse.
+            className={'grid grid-cols-1 gap-2 sm:grid-cols-[9rem_1fr] sm:items-center sm:gap-5'}
           >
             <div className={`flex items-center gap-2.5 ${us ? 'text-neutral-900' : 'text-neutral-400'}`}>
               {row.logo}
@@ -55,42 +85,36 @@ export function PriceComparison({rows, note}: {rows: PriceRow[]; note: string}) 
 
             {/* The bar and its readout share one track, with the price sitting
                 just past the end of the bar rather than pinned to the far right
-                of the container. Right-aligned figures put the numbers a few
-                hundred pixels from the bars they label, which left a hole down
-                the middle of the chart and made the comparison harder, not
-                easier. Every bar is still measured from the same zero, which is
-                what makes the lengths comparable.
+                of the container, so no hole opens down the middle of the chart.
+                Every bar is measured from the same zero, which is what makes the
+                lengths comparable.
 
                 The bar's width is a fraction of the track *minus* the space the
-                readout needs. Scaling against the full track meant the longest
-                bar claimed 100% of it and pushed its own price label past the
-                right edge of the section — visible at every viewport, not just
-                narrow ones. */}
+                readout needs; scaled against the full track, the longest bar
+                would push its own price label past the right edge. */}
             <div className={'flex items-center gap-3'}>
               <motion.div
-                initial={still ? undefined : {scaleX: 0}}
-                whileInView={still ? undefined : {scaleX: 1}}
-                viewport={{once: true, margin: '-15%'}}
-                transition={{duration: 0.75, delay: still ? 0 : 0.1 + i * 0.09, ease: [0.22, 1, 0.36, 1]}}
-                style={{width: `calc((100% - 7.5rem) * ${row.price / max})`}}
+                variants={{
+                  hidden: {scaleX: 0},
+                  shown: {scaleX: 1, transition: {duration: 0.75, delay: 0.1 + i * 0.09, ease: EASE}},
+                }}
+                style={{width: `calc((100% - 7.5rem) * ${usd / max})`}}
                 className={`h-8 flex-shrink-0 origin-left rounded-md ${
-                  us ? 'bg-neutral-900' : 'bg-neutral-200'
+                  us ? 'bg-neutral-900' : 'bg-neutral-300'
                 }`}
               />
               <div className={'flex min-w-0 items-baseline gap-2 tabular-nums'}>
                 <span className={`text-ui ${us ? 'font-semibold text-neutral-900' : 'text-neutral-600'}`}>
-                  ${row.price.toFixed(3)}
+                  {formatPrice(row)}
                 </span>
-                <span className={'text-label text-neutral-500'}>{us ? 'base' : `${Math.round(multiple)}x`}</span>
+                {!us && (
+                  <span className={'text-ui font-semibold text-neutral-900'}>{formatMultiple(multiple)}</span>
+                )}
               </div>
             </div>
           </motion.div>
         );
       })}
-
-      <figcaption className={'mt-3'}>
-        <span className={'text-label text-neutral-500'}>{note}</span>
-      </figcaption>
     </figure>
   );
 }

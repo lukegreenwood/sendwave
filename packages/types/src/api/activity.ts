@@ -1,10 +1,3 @@
-/**
- * Activity tracking types
- */
-
-/**
- * Activity types that can be tracked
- */
 export enum ActivityType {
   EVENT_TRIGGERED = 'event.triggered',
   EMAIL_SENT = 'email.sent',
@@ -16,7 +9,6 @@ export enum ActivityType {
   EMAIL_COMPLAINT = 'email.complaint',
   CONTACT_SUBSCRIBED = 'contact.subscribed',
   CONTACT_UNSUBSCRIBED = 'contact.unsubscribed',
-  CAMPAIGN_SENT = 'campaign.sent',
   CAMPAIGN_SCHEDULED = 'campaign.scheduled',
   WORKFLOW_STARTED = 'workflow.started',
   WORKFLOW_COMPLETED = 'workflow.completed',
@@ -25,9 +17,6 @@ export enum ActivityType {
   TRANSACTIONAL_SCHEDULED = 'transactional.scheduled',
 }
 
-/**
- * Unified activity item
- */
 export interface Activity {
   id: string;
   type: ActivityType;
@@ -37,15 +26,20 @@ export interface Activity {
   metadata: Record<string, unknown>;
 }
 
-/**
- * Activity statistics for dashboard
- */
-export interface ActivityStats {
-  totalEvents: number;
+/** The email part of the activity statistics, all the dashboard home page needs */
+export interface ActivityEmailStats {
   totalEmailsSent: number;
   totalEmailsOpened: number;
   totalEmailsClicked: number;
+  /** Percentages of the emails sent, leaving out untracked ones; null when all were untracked */
+  openRate: number | null;
+  clickRate: number | null;
+}
+
+/**
+ * Activity statistics for a project
+ */
+export interface ActivityStats extends ActivityEmailStats {
+  totalEvents: number;
   totalWorkflowsStarted: number;
-  openRate: number;
-  clickRate: number;
 }

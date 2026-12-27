@@ -14,6 +14,15 @@ export interface ProjectKeys {
   publicKey?: string;
 }
 
+/** A signed-in user, as the hosted server connects them: one credential for every project they allowed. */
+export interface PlunkAccount {
+  /** Sent to the Plunk API as the bearer token, together with the project ID each call names. */
+  token: string;
+  /** The projects the user allowed, to show their names. The API decides what is reachable. */
+  projects: {id: string; name: string}[];
+  canCreateProjects: boolean;
+}
+
 export interface PlunkMcpConfig {
   /**
    * Secret key (`sk_*`). Every tool except `plunk_track_event` needs it.
@@ -35,6 +44,15 @@ export interface PlunkMcpConfig {
    * instead of `apiKey`/`publicKey` when the server spans several projects.
    */
   projects?: Record<string, ProjectKeys>;
+  /** Set instead of any key when a user signed in. Every tool then takes a project ID. */
+  account?: PlunkAccount;
+  /**
+   * Where the user can finish an action themselves when their client cannot show a confirmation.
+   * Without it, such an action fails.
+   */
+  dashboardUrl?: string;
+  /** Extra headers for every Plunk API request. */
+  headers?: Record<string, string>;
 }
 
 const PROJECT_KEY_PREFIX = 'PLUNK_API_KEY_';
@@ -59,14 +77,8 @@ export class ConfigError extends Error {}
  * Recognised flags: `--read-only`, `--api-url=<url>`.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv.slice(2)): PlunkMcpConfig {
-  const urlFlag = argv.find((a) => a.startsWith('--api-url='))?.slice('--api-url='.length);
-  const apiUrl = stripTrailingSlash(urlFlag ?? (env.PLUNK_MCP_API_URL ?? env.PLUNK_API_URL)?.trim() ?? DEFAULT_API_URL);
-
-  if (!/^https?:\/\//.test(apiUrl)) {
-    throw new ConfigError(`PLUNK_API_URL must be an absolute http(s) URL, received "${apiUrl}".`);
-  }
-
-  const readOnly = argv.includes('--read-only') || isTruthy(env.PLUNK_READ_ONLY);
+  const apiUrl = resolveApiUrl(env, argv);
+  const readOnly = isReadOnly(env, argv);
 
   const projects = loadProjects(env);
 
@@ -105,6 +117,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
   }
 
   return {apiKey, publicKey, apiUrl, readOnly};
+}
+
+/** The API base URL from `--api-url=` or the environment, validated. */
+export function resolveApiUrl(env: NodeJS.ProcessEnv, argv: string[]): string {
+  const urlFlag = argv.find((a) => a.startsWith('--api-url='))?.slice('--api-url='.length);
+  const apiUrl = stripTrailingSlash(urlFlag ?? (env.PLUNK_MCP_API_URL ?? env.PLUNK_API_URL)?.trim() ?? DEFAULT_API_URL);
+
+  if (!/^https?:\/\//.test(apiUrl)) {
+    throw new ConfigError(`PLUNK_API_URL must be an absolute http(s) URL, received "${apiUrl}".`);
+  }
+
+  return apiUrl;
+}
+
+/** Whether `--read-only` or `PLUNK_READ_ONLY` asks for the read-only tool set. */
+export function isReadOnly(env: NodeJS.ProcessEnv, argv: string[]): boolean {
+  return argv.includes('--read-only') || isTruthy(env.PLUNK_READ_ONLY);
 }
 
 /**

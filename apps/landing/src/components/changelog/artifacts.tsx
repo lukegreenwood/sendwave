@@ -11,10 +11,9 @@ import {SnippetTile} from '../snippets/SnippetTile';
  *
  * Each one is a single fragment of the feature on a tile, showing the claim
  * its entry makes: the snooze options, the approval an agent stops for, the
- * error the editor flags. They used to be miniature windows with mono header
- * strips and a reveal choreographed line by line; next to a paragraph in a
- * long list, one calm fragment reads faster. The timeline already fades each
- * entry in, so the pictures themselves do not move.
+ * error the editor flags. Next to a paragraph in a long list, one calm
+ * fragment reads faster. The timeline already fades each entry in, so the
+ * pictures themselves do not move.
  */
 
 function Tile({align = 'center', children}: {align?: 'center' | 'bleed-right' | 'bleed-bottom'; children: React.ReactNode}) {
@@ -25,7 +24,6 @@ function Tile({align = 'center', children}: {align?: 'center' | 'bleed-right' | 
   );
 }
 
-/** A pill-shaped option, filled when chosen. */
 function Option({on, children}: {on?: boolean; children: React.ReactNode}) {
   return (
     <span
@@ -50,8 +48,6 @@ function Checkbox({on}: {on: boolean}) {
     </span>
   );
 }
-
-/* ------------------------------------------------------------------------- */
 
 /** Pause for a set time, resubscribed automatically. */
 function Snooze() {
@@ -486,7 +482,122 @@ function Delivery() {
   );
 }
 
-/* ------------------------------------------------------------------------- */
+/** The step after the password: a code from the app, or a recovery code. */
+function TwoFactor() {
+  const digits = ['4', '8', '2', '', '', ''];
+
+  return (
+    <Tile>
+      <UICard className={'w-full max-w-sm p-5'}>
+        <p className={'text-ui font-semibold text-neutral-900'}>Enter the 6-digit code from your authenticator app</p>
+        <div className={'mt-4 flex items-center gap-2'}>
+          {digits.map((digit, i) => (
+            <React.Fragment key={i}>
+              {i === 3 && <span aria-hidden className={'h-px w-2 bg-neutral-300'} />}
+              <span
+                className={`flex h-10 w-9 items-center justify-center rounded-lg border font-code text-ui font-semibold tabular-nums text-neutral-900 ${
+                  i === 3 ? 'border-neutral-900' : 'border-neutral-200'
+                }`}
+              >
+                {digit}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+        <p className={'mt-4 border-t border-neutral-100 pt-4 text-ui text-neutral-500'}>Use a recovery code instead</p>
+      </UICard>
+    </Tile>
+  );
+}
+
+/** The consent step: which projects, how much access, then allow. */
+function McpSignIn() {
+  return (
+    <Tile>
+      <UICard className={'w-full max-w-sm p-5'}>
+        <p className={'text-ui font-semibold text-neutral-900'}>Allow Claude to use your Plunk account?</p>
+        <p className={'mt-4 text-label font-medium text-neutral-500'}>Projects</p>
+        <div className={'mt-2 flex flex-wrap gap-2'}>
+          <Option on>All projects</Option>
+          <Option>Choose</Option>
+        </div>
+        <p className={'mt-4 text-label font-medium text-neutral-500'}>Access</p>
+        <div className={'mt-2 flex flex-wrap gap-2'}>
+          <Option>Full access</Option>
+          <Option on>Read only</Option>
+        </div>
+        <div className={'mt-4 flex justify-end border-t border-neutral-100 pt-4'}>
+          <Option on>Allow</Option>
+        </div>
+      </UICard>
+    </Tile>
+  );
+}
+
+/** One key per app, each with only the access it needs. */
+function ApiKeys() {
+  const keys = [
+    {name: 'Production server', access: 'App backend', used: '2 min ago'},
+    {name: 'Zapier', access: 'Send emails', used: '1 hour ago'},
+    {name: 'Reporting', access: 'Read only', used: 'yesterday'},
+  ];
+
+  return (
+    <Tile>
+      <UICard className={'w-full max-w-sm'}>
+        <p className={'px-4 py-3 text-ui font-semibold text-neutral-900'}>API keys</p>
+        <ul className={'divide-y divide-neutral-100 border-t border-neutral-100'}>
+          {keys.map(key => (
+            <li key={key.name} className={'grid grid-cols-[1fr_auto] items-center gap-x-3 px-4 py-3'}>
+              <div className={'min-w-0'}>
+                <p className={'truncate text-ui font-medium text-neutral-900'}>{key.name}</p>
+                <p className={'mt-0.5 text-label text-neutral-500'}>Used {key.used}</p>
+              </div>
+              <StatusPill>{key.access}</StatusPill>
+            </li>
+          ))}
+        </ul>
+      </UICard>
+    </Tile>
+  );
+}
+
+/** Failures grouped by cause, the biggest one you can act on first. */
+function DeliveryIssues() {
+  const causes = [
+    {label: 'Blocked as spam', share: '1.8%', fill: 0.72},
+    {label: 'Mailbox full', share: '0.6%', fill: 0.24},
+    {label: 'Address doesn’t exist', share: '0.3%', fill: 0.12},
+  ];
+
+  return (
+    <Tile>
+      <UICard className={'w-full max-w-sm'}>
+        <div className={'flex items-center justify-between gap-3 px-4 py-3'}>
+          <p className={'text-ui font-semibold text-neutral-900'}>Why emails didn’t arrive</p>
+          <TimeAgo>30 days</TimeAgo>
+        </div>
+        <ul className={'divide-y divide-neutral-100 border-t border-neutral-100'}>
+          {causes.map(cause => (
+            <li key={cause.label} className={'px-4 py-3'}>
+              <div className={'flex items-baseline justify-between gap-3'}>
+                <span className={'truncate text-ui text-neutral-700'}>{cause.label}</span>
+                <span className={'text-ui font-semibold text-neutral-900 tabular-nums'}>{cause.share}</span>
+              </div>
+              <div className={'mt-2 h-1.5 overflow-hidden rounded-full bg-neutral-100'}>
+                <div className={'h-full rounded-full bg-neutral-400'} style={{width: `${cause.fill * 100}%`}} />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className={'flex items-center justify-between gap-3 border-t border-neutral-100 px-4 py-3'}>
+          <span className={'text-ui text-neutral-700'}>12 contacts keep bouncing</span>
+          <Option>Unsubscribe them</Option>
+        </div>
+      </UICard>
+    </Tile>
+  );
+}
 
 const ARTIFACTS: Record<ChangelogArtifact, React.ComponentType> = {
   snooze: Snooze,
@@ -506,6 +617,10 @@ const ARTIFACTS: Record<ChangelogArtifact, React.ComponentType> = {
   analytics: Analytics,
   opens: Opens,
   delivery: Delivery,
+  twoFactor: TwoFactor,
+  mcpSignIn: McpSignIn,
+  apiKeys: ApiKeys,
+  deliveryIssues: DeliveryIssues,
 };
 
 export function ChangelogArtifactView({artifact}: {artifact: ChangelogArtifact}) {

@@ -1,7 +1,5 @@
 import {useMemo} from 'react';
 import {
-  Alert,
-  AlertDescription,
   Input,
   Label,
   Select,
@@ -10,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@plunk/ui';
-import {AlertCircle} from 'lucide-react';
+import {TriangleAlert} from 'lucide-react';
 import Link from 'next/link';
 import {useDomains} from '../lib/hooks/useDomains';
 import {useActiveProject} from '../lib/contexts/ActiveProjectProvider';
@@ -22,29 +20,19 @@ interface EmailDomainInputProps {
   placeholder?: string;
   required?: boolean;
   label?: string;
+  /** The address is one we send from, so nothing can be saved until its domain is verified. */
+  isSender?: boolean;
 }
 
-export function EmailDomainInput({value, onChange, id, placeholder, required, label}: EmailDomainInputProps) {
+export function EmailDomainInput({value, onChange, id, placeholder, required, label, isSender}: EmailDomainInputProps) {
   const {activeProject} = useActiveProject();
   const {domains, isLoading} = useDomains(activeProject?.id);
 
-  // Get verified domains only - memoized to avoid re-creating on every render
   const verifiedDomains = useMemo(() => domains?.filter(d => d.verified) || [], [domains]);
 
-  // Derive local state directly from the value prop
-  const parsedEmail = useMemo(() => {
-    if (value && value.includes('@')) {
-      const [local, domain] = value.split('@');
-      return {localPart: local ?? '', domain: domain ?? ''};
-    } else if (value) {
-      return {localPart: value, domain: ''};
-    }
-    return {localPart: '', domain: ''};
-  }, [value]);
-
-  // Use derived state for display, with fallback to first domain if none specified
-  const displayDomain = parsedEmail.domain || (verifiedDomains.length > 0 ? verifiedDomains[0]!.domain : '');
-  const displayLocalPart = parsedEmail.localPart;
+  const [localPart = '', domain = ''] = value.split('@');
+  const displayDomain = domain || (verifiedDomains[0]?.domain ?? '');
+  const noDomains = !isLoading && verifiedDomains.length === 0;
 
   const handleLocalPartChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newLocal = e.target.value;
@@ -56,98 +44,75 @@ export function EmailDomainInput({value, onChange, id, placeholder, required, la
   };
 
   const handleDomainChange = (newDomain: string) => {
-    if (displayLocalPart && newDomain) {
-      onChange(`${displayLocalPart}@${newDomain}`);
-    } else if (displayLocalPart) {
-      onChange(displayLocalPart);
-    }
-    // If no local part, don't call onChange - wait for user to type something
+    // Without a local part there is no address yet to change
+    if (localPart) onChange(`${localPart}@${newDomain}`);
   };
 
-  if (isLoading) {
-    return (
-      <div>
-        {label && (
-          <Label htmlFor={id}>
-            {label}
-            {required && <span className="text-red-500"> *</span>}
-          </Label>
-        )}
-        <div className="flex items-center gap-2">
-          <Input id={id} type="text" placeholder="Loading…" disabled className="flex-1" />
-        </div>
-      </div>
-    );
-  }
-
-  if (verifiedDomains.length === 0) {
-    return (
-      <div>
-        {label && (
-          <Label htmlFor={id}>
-            {label}
-            {required && <span className="text-red-500"> *</span>}
-          </Label>
-        )}
-        <Alert variant="destructive" className="mt-2">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            <p className="font-medium text-sm">No verified domains</p>
-            <p className="text-xs mt-1">
-              Please add and verify a domain in{' '}
-              <Link href="/settings?tab=domains" className="underline hover:text-red-800">
-                Settings → Domains
-              </Link>{' '}
-              before creating templates.
-            </p>
-          </AlertDescription>
-        </Alert>
-        {/* Fallback to regular email input */}
+  return (
+    <div>
+      {label && (
+        <Label htmlFor={id}>
+          {label}
+          {required && <span className="text-red-500"> *</span>}
+        </Label>
+      )}
+      {noDomains && !isSender ? (
         <Input
           id={id}
           type="email"
           value={value}
           onChange={e => onChange(e.target.value)}
-          placeholder={placeholder || 'email@example.com'}
+          placeholder="hello@example.com"
           required={required}
-          className="mt-2"
         />
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      {label && (
-          <Label htmlFor={id}>
-            {label}
-            {required && <span className="text-red-500"> *</span>}
-          </Label>
-        )}
-      <div className="flex items-center gap-2">
-        <Input
-          id={id}
-          type="text"
-          value={displayLocalPart}
-          onChange={handleLocalPartChange}
-          placeholder={placeholder || 'hello'}
-          required={required}
-          className="flex-1"
-        />
-        <span className="text-neutral-500">@</span>
-        <Select value={displayDomain} onValueChange={handleDomainChange} required={required}>
-          <SelectTrigger className="w-[200px] shrink-0">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {verifiedDomains.map(domain => (
-              <SelectItem key={domain.id} value={domain.domain}>
-                {domain.domain}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Input
+            id={id}
+            type="text"
+            value={isLoading ? '' : localPart}
+            onChange={handleLocalPartChange}
+            placeholder={isLoading ? 'Loading…' : placeholder || 'hello'}
+            disabled={isLoading || noDomains}
+            required={required}
+            className="flex-1"
+          />
+          {!isLoading && (
+            <>
+              <span className="text-neutral-500">@</span>
+              <Select
+                value={noDomains ? '' : displayDomain}
+                onValueChange={handleDomainChange}
+                disabled={noDomains}
+                required={required}
+              >
+                <SelectTrigger className="w-[200px] shrink-0">
+                  <SelectValue placeholder={domain || 'No verified domain'} />
+                </SelectTrigger>
+                <SelectContent>
+                  {verifiedDomains.map(domain => (
+                    <SelectItem key={domain.id} value={domain.domain}>
+                      {domain.domain}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          )}
+        </div>
+      )}
+      {noDomains && isSender && (
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-amber-700">
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {/* A new tab, because the create pages would lose what was typed. */}
+            <Link href="/settings?tab=domains" target="_blank" className="font-medium underline underline-offset-2">
+              Verify a domain
+            </Link>{' '}
+            to choose a sender.
+          </span>
+        </p>
+      )}
     </div>
   );
 }

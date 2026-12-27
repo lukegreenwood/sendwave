@@ -1,13 +1,6 @@
 import juice from 'juice';
 
-/**
- * Converts modern HTML from Tiptap to email-friendly HTML
- * - Inlines CSS styles
- * - Adds email-safe defaults
- * - Preserves variable placeholders like {{email}}
- */
-export function convertToEmailHtml(html: string): string {
-  // Wrap in email-safe container with basic styling
+function convertToEmailHtml(html: string): string {
   const wrappedHtml = `
     <html>
       <head>
@@ -117,7 +110,6 @@ export function convertToEmailHtml(html: string): string {
     </html>
   `;
 
-  // Inline CSS using juice
   const inlined = juice(wrappedHtml, {
     preserveMediaQueries: false,
     preserveFontFaces: false,
@@ -125,11 +117,9 @@ export function convertToEmailHtml(html: string): string {
     applyStyleTags: true,
   });
 
-  // Extract just the body content
   const bodyMatch = inlined.match(/<body[^>]*>([\s\S]*)<\/body>/i);
   const bodyContent = bodyMatch && bodyMatch[1] ? bodyMatch[1].trim() : inlined;
 
-  // Clean up Tiptap-specific artifacts
   const cleaned = bodyContent
     .replace(/\sdata-pm-slice="[^"]*"/g, '')
     .replace(/\sclass=""/g, '')
@@ -138,11 +128,7 @@ export function convertToEmailHtml(html: string): string {
   return cleaned;
 }
 
-/**
- * Wraps email fragment HTML in a complete HTML document structure
- * This is what people expect when they want to send an email
- */
-export function wrapEmailHtml(bodyContent: string): string {
+function wrapEmailHtml(bodyContent: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -157,11 +143,8 @@ ${bodyContent}
 }
 
 /**
- * Converts modern HTML from Tiptap to a complete, ready-to-send email HTML
- * - Inlines CSS styles
- * - Adds email-safe defaults
- * - Wraps in complete HTML document structure
- * - Preserves variable placeholders like {{email}}
+ * Turns the editor's HTML into a complete email document: CSS inlined (most
+ * email clients drop <style> blocks), with {{variables}} left untouched.
  */
 export function convertToCompleteEmailHtml(html: string): string {
   const fragment = convertToEmailHtml(html);

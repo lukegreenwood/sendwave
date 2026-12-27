@@ -22,14 +22,69 @@ model User {
   type          AuthMethod
   emailVerified Boolean    @default(false)
 
+  // Terms of Service and DPA acceptance at signup, on the hosted service only (TERMS_VERSION in @plunk/shared)
+  termsAcceptedAt DateTime?
+  termsVersion    String?
+
   // Relations
-  memberships Membership[]
+  memberships      Membership[]
+  mfaFactors       MfaFactor[]
+  mfaRecoveryCodes MfaRecoveryCode[]
+  apiKeysCreated   ApiKey[]          @relation("ApiKeyCreatedBy")
+  apiKeysRevoked   ApiKey[]          @relation("ApiKeyRevokedBy")
+  mcpConnections   McpConnection[]
 
   // Timestamps
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("users")
+}
+
+/// A second factor a user signs in with. Kept off the User row because UserService caches whole
+/// users in Redis, and secrets must not be copied there. One row per factor: at most one
+/// authenticator app, and any number of passkeys.
+model MfaFactor {
+  id     String        @id @default(uuid())
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+  type   MfaFactorType
+
+  // TOTP: the shared secret, AES-256-GCM encrypted with TWO_FACTOR_ENCRYPTION_KEY ("v1:iv:tag:ciphertext")
+  secret       String?
+  // TOTP: the last 30-second time step accepted, so a code cannot be used twice
+  lastUsedStep Int?
+
+  // Passkey: the WebAuthn credential, and the name the user knows it by
+  credentialId String?  @unique
+  publicKey    Bytes?
+  // A signature counter is an unsigned 32-bit number, which does not fit Int
+  counter      BigInt?
+  transports   String[]
+  name         String?
+
+  // Null while setup is unfinished: the user has scanned the secret but not yet confirmed a code
+  verifiedAt DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@map("mfa_factors")
+}
+
+/// Single-use codes for signing in without the second factor. Stored as an HMAC keyed with
+/// TWO_FACTOR_ENCRYPTION_KEY: the codes are random and high-entropy, so a fast keyed hash is safe
+/// and lets a submitted code be found with one indexed lookup.
+model MfaRecoveryCode {
+  id        String    @id @default(uuid())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
 }
 
 model Project {
@@ -39,8 +94,7 @@ model Project {
   name String
 
   // API
-  public String @unique
-  secret String @unique
+  public String  @unique
 
   // Admin
   disabled       Boolean                @default(false)
@@ -84,6 +138,9 @@ model Project {
   events      Event[]
   domains     Domain[]
   apiRequests ApiRequest[]
+  apiKeys     ApiKey[]
+
+  mcpConnections McpConnectionProject[]
 
   idempotencyKeys IdempotencyKey[]
   throttleClaims  ThrottleClaim[]
@@ -122,6 +179,8 @@ model Domain {
 
   // DKIM tokens for DNS verification
   dkimTokens Json? // Array of DKIM token strings
+
+  apiKeys ApiKeyDomain[]
 
   // Relations
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -198,6 +257,10 @@ model Template {
 
   // Type
   type TemplateType @default(MARKETING)
+
+  // Open and click tracking for emails sent with this template: null follows the
+  // project's TrackingMode, true/false overrides it
+  tracking Boolean?
 
   // Relations
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -321,6 +384,9 @@ model Campaign {
   // Campaign type
   type TemplateType @default(MARKETING)
 
+  // Open and click tracking: null follows the project's TrackingMode, true/false overrides it
+  tracking Boolean?
+
   // Audience selection
   audienceType      CampaignAudienceType @default(ALL)
   audienceCondition Json? // For FILTERED: manual filter condition with AND/OR logic (same structure as Segment.condition)
@@ -330,6 +396,10 @@ model Campaign {
 
   // Scheduling
   scheduledFor DateTime?
+
+  /// The API key that sent or scheduled the campaign; null when sent from the dashboard. No foreign
+  /// key: key rows are never deleted. Campaign emails carry no key of their own.
+  sentByApiKeyId String?
 
   // Stats (computed)
   totalRecipients Int @default(0)
@@ -345,6 +415,10 @@ model Campaign {
   // unsubscribes only; bounce- and complaint-driven suppression is reported by
   // bouncedCount and complainedCount, and would otherwise be counted twice.
   unsubscribedCount Int @default(0)
+
+  // Sent emails that went out without tracking. Written together with sentCount;
+  // open and click rates are measured against the difference.
+  untrackedCount Int @default(0)
 
   // Hides a campaign from the default list without touching its data. Orthogonal to
   // `status` on purpose: a campaign is both SENT and archived, so this is not a sixth
@@ -515,7 +589,7 @@ model WorkflowExecution {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([workflowId, contactId]) // Index for querying executions by workflow and contact
+  @@index([workflowId, contactId])
   @@index([workflowId, status])
   @@index([contactId, status])
   @@index([status, currentStepId])
@@ -600,6 +674,15 @@ model Email {
   workflowStepExecution   WorkflowStepExecution? @relation(fields: [workflowStepExecutionId], references: [id], onDelete: Cascade)
   workflowStepExecutionId String? // For WORKFLOW (specific step)
 
+  /// The `tracking` field of the `POST /v1/send` call that created this email. Null leaves the
+  /// decision to the template (or campaign), then the project's TrackingMode.
+  trackingOverride Boolean?
+
+  /// Whether this email went out with open and click tracking, stamped when SES accepts it, so
+  /// later setting changes do not rewrite history. Null until it is sent, and for emails sent
+  /// before this was recorded; reports count those as tracked.
+  tracked Boolean?
+
   // Delivery
   status EmailStatus @default(PENDING)
 
@@ -639,6 +722,10 @@ model Email {
 
   // Error tracking
   error String?
+
+  /// The API key behind a transactional send (`/v1/send` or SMTP). No foreign key: key rows are
+  /// never deleted. Not indexed yet.
+  apiKeyId String?
 
   // Relations
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -694,7 +781,7 @@ model Event {
   @@index([contactId])
   @@index([emailId])
   @@index([createdAt])
-  @@index([projectId, contactId, name, createdAt]) // For event-based segment queries (fast!)
+  @@index([projectId, contactId, name, createdAt]) // For event-based segment queries
   @@index([contactId, name, createdAt]) // For per-contact event lookups
   @@index([projectId, name, createdAt]) // For event stats and analytics by type over time
   @@index([contactId, createdAt]) // For contact activity timeline (recent events)
@@ -787,6 +874,7 @@ enum ProjectDisabledReason {
   PAYMENT_FAILED // Subscription renewal payment failed
   EMAIL_REPUTATION // Bounce or complaint rate thresholds exceeded
   PHISHING_DETECTED // Phishing content detected by LLM scan
+  COLD_OUTREACH // Cold email detected by LLM scan (Terms 4.1)
   CARD_VERIFICATION_FAILED // Card hard-declined the off-session verification charge
   CARD_VERIFICATION_REQUIRED // Verification needs the customer (SCA, soft decline); paused until they update the card
   MANUAL // Disabled by support/admin (e.g. directly in DB)
@@ -800,10 +888,21 @@ enum CardVerificationStatus {
   FAILED // Hard decline. Sending paused until the owner updates the card.
 }
 
+enum ApiKeyFormat {
+  LEGACY
+  V1
+}
+
+enum MfaFactorType {
+  TOTP
+  PASSKEY
+}
+
 enum AuthMethod {
   PASSWORD
   GOOGLE_OAUTH
   GITHUB_OAUTH
+  AUTHENTIK_OAUTH
 }
 
 enum Role {
@@ -821,7 +920,7 @@ enum TemplateType {
 enum TrackingMode {
   ENABLED // Track opens and clicks for all emails
   DISABLED // No tracking for any emails
-  MARKETING_ONLY // Track only marketing/campaign emails, not transactional
+  MARKETING_ONLY // Track only emails whose template or campaign is of type MARKETING
 }
 
 enum CampaignStatus {
@@ -834,7 +933,7 @@ enum CampaignStatus {
 
 enum CampaignAudienceType {
   ALL // All contacts
-  FILTERED // Based on audienceFilter
+  FILTERED // Based on audienceCondition
   SEGMENT // Predefined segment
 }
 
@@ -865,6 +964,126 @@ enum WorkflowExecutionStatus {
 }
 
 // ============================================
+// API KEYS
+// ============================================
+
+/// A secret API key. Only the sha256 of the key is stored; the key itself is shown once. Rows are
+/// never deleted: revoked keys keep who revoked them and why, and requests and emails point here.
+model ApiKey {
+  id        String  @id @default(uuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  name     String // 1-64 characters
+  hash     String       @unique // sha256 hex of the full key
+  lastFour String
+  format   ApiKeyFormat // LEGACY (the old sk_ + hex format, migrated from projects) or V1
+
+  /// fullAccess ignores `permissions` and includes future resources. Otherwise `permissions` maps
+  /// resource -> "read" | "write"; a missing resource means no access.
+  fullAccess  Boolean @default(true)
+  permissions Json    @default("{}")
+
+  /// A separate flag so deleting the last allowed domain blocks the key instead of opening it up
+  domainRestricted Boolean        @default(false)
+  domains          ApiKeyDomain[]
+
+  expiresAt      DateTime?
+  expiryWarnedAt DateTime?
+
+  createdAt      DateTime  @default(now())
+  createdById    String?
+  createdBy      User?     @relation("ApiKeyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdByEmail String? // snapshot; null for migrated keys
+  lastUsedAt     DateTime?
+
+  revokedAt      DateTime?
+  revokedById    String?
+  revokedBy      User?     @relation("ApiKeyRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  revokedByEmail String?
+  revokeReason   String? // at most 200 characters
+
+  /// Set on the old key when it is rolled
+  replacedById String? @unique
+  replacedBy   ApiKey? @relation("ApiKeyRoll", fields: [replacedById], references: [id])
+  replaces     ApiKey? @relation("ApiKeyRoll")
+
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId, revokedAt])
+  @@index([expiresAt])
+  @@map("api_keys")
+}
+
+model ApiKeyDomain {
+  apiKeyId String
+  apiKey   ApiKey @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  domainId String
+  domain   Domain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  @@id([apiKeyId, domainId])
+  @@index([domainId])
+  @@map("api_key_domains")
+}
+
+// ============================================
+// HOSTED MCP SERVER
+// ============================================
+
+/// What the OAuth server behind the hosted MCP endpoint stores: clients, grants, codes and tokens.
+/// `id` is "<model>:<sha256 of the token or id>", so a copy of this table contains no usable token.
+model OauthRecord {
+  id         String    @id
+  model      String
+  payload    Json
+  grantId    String?
+  expiresAt  DateTime?
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([grantId])
+  @@index([expiresAt])
+  @@map("oauth_records")
+}
+
+/// An AI app a user signed in to Plunk from, and what they allowed it to do. Their own role in each
+/// project still applies on top, and is checked on every request.
+model McpConnection {
+  id      String @id @default(uuid())
+  grantId String @unique // The OauthRecord grant its tokens belong to
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId  String
+
+  clientId   String
+  clientName String
+
+  /// allProjects includes projects the user joins or creates later. Otherwise only `projects`.
+  allProjects       Boolean                @default(false)
+  projects          McpConnectionProject[]
+  readOnly          Boolean                @default(false)
+  canCreateProjects Boolean                @default(false)
+
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([userId, revokedAt])
+  @@index([clientId])
+  @@map("mcp_connections")
+}
+
+model McpConnectionProject {
+  connectionId String
+  connection   McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  projectId    String
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([connectionId, projectId])
+  @@index([projectId])
+  @@map("mcp_connection_projects")
+}
+
+// ============================================
 // API REQUEST LOGGING
 // ============================================
 
@@ -881,7 +1100,12 @@ model ApiRequest {
   projectId String? // Project that made the request (if authenticated)
   project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   userId    String? // User that made the request (if JWT auth)
-  authType  String? // "apiKey" or "jwt"
+  authType  String? // "apiKey", "jwt" or "oauth"
+  /// Secret key that made the request. No foreign key: key rows are never deleted. Its index
+  /// (apiKeyId, createdAt DESC) is built by the background index builder.
+  apiKeyId  String?
+  /// AI app connection that made the request. No foreign key, like apiKeyId.
+  mcpConnectionId String?
 
   // Request details
   ip        String? // Client IP address
@@ -898,7 +1122,6 @@ model ApiRequest {
   // Timestamps
   createdAt DateTime @default(now())
 
-  // Indexes for efficient querying
   @@index([projectId, createdAt(sort: Desc)]) // Query requests by project, most recent first
   @@index([userId, createdAt(sort: Desc)]) // Query requests by user
   @@index([statusCode, createdAt(sort: Desc)]) // Query errors (WHERE statusCode >= 400)
