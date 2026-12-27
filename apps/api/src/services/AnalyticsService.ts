@@ -1,4 +1,5 @@
 import {Prisma} from '@plunk/db';
+import {engagementRate, SUBSCRIPTION_EVENTS} from '@plunk/shared';
 import type {
   AnalyticsAudience,
   AnalyticsAudiencePoint,
@@ -45,7 +46,7 @@ const STREAMS: Exclude<AnalyticsStream, 'ALL'>[] = ['TRANSACTIONAL', 'CAMPAIGN',
  *
  * Everything is computed live from the emails and events tables and cached in Redis.
  * The queries lean on the indexes built by jobs/background-index-builder.ts:
- *   - emails ("projectId", "createdAt") INCLUDE (...every timestamp, sourceType, simulated)
+ *   - emails ("projectId", "createdAt") INCLUDE (...every timestamp, sourceType, simulated, tracked)
  *     answers the overview and timeseries counts from the index alone
  *   - events ("projectId", "name", "createdAt") serves links, heatmap, bounces and unsubscribes
  *   - contacts ("projectId", "createdAt", "id") serves audience growth
@@ -86,28 +87,31 @@ export class AnalyticsService {
   }
 
   /**
-   * Rates are measured against emails sent, matching the campaign stats endpoint, so the
-   * same campaign shows the same open rate here and on its own page. Click-to-open is the
-   * one exception: it answers "of the people who opened, how many clicked".
+   * Rates are measured against emails sent, and opens and clicks against the tracked ones
+   * among them, matching the campaign stats endpoint, so the same campaign shows the same open
+   * rate here and on its own page. Click-to-open answers "of the people who opened, how many
+   * clicked". The engagement rates are null when nothing sent was tracked.
    */
   public static toMetrics(counts: EmailMetricCounts): EmailMetrics {
-    const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 10000) / 100 : 0);
+    const round = (rate: number) => Math.round(rate * 100) / 100;
+    const pct = (part: number, whole: number) => (whole > 0 ? round((part / whole) * 100) : 0);
+    const engagement = (part: number) => {
+      const rate = engagementRate(part, counts);
+      return rate === null ? null : round(rate);
+    };
+    const openRate = engagement(counts.opened);
 
     return {
       ...counts,
       deliveryRate: pct(counts.delivered, counts.sent),
-      openRate: pct(counts.opened, counts.sent),
-      clickRate: pct(counts.clicked, counts.sent),
-      clickToOpenRate: pct(counts.clicked, counts.opened),
+      openRate,
+      clickRate: engagement(counts.clicked),
+      clickToOpenRate: openRate === null ? null : pct(counts.clicked, counts.opened),
       bounceRate: pct(counts.bounced, counts.sent),
       complaintRate: pct(counts.complained, counts.sent),
       unsubscribeRate: pct(counts.unsubscribed, counts.sent),
     };
   }
-
-  // ===========================================================================
-  // OVERVIEW
-  // ===========================================================================
 
   public static async getOverview(query: AnalyticsQuery): Promise<AnalyticsOverview> {
     return this.cached('overview', query, async () => {
@@ -167,10 +171,6 @@ export class AnalyticsService {
     return byStream;
   }
 
-  // ===========================================================================
-  // TIMESERIES
-  // ===========================================================================
-
   public static async getTimeseries(query: AnalyticsQuery): Promise<AnalyticsTimeseries> {
     return this.cached('timeseries', query, async () => {
       const granularity = this.granularityFor(query.from, query.to);
@@ -203,7 +203,7 @@ export class AnalyticsService {
         GROUP BY 1
       )
       SELECT to_char(b.bucket, 'YYYY-MM-DD"T"HH24:MI') AS bucket,
-        COALESCE(c.sent, 0) AS sent, COALESCE(c.delivered, 0) AS delivered,
+        COALESCE(c.sent, 0) AS sent, COALESCE(c.untracked, 0) AS untracked, COALESCE(c.delivered, 0) AS delivered,
         COALESCE(c.opened, 0) AS opened, COALESCE(c.clicked, 0) AS clicked,
         COALESCE(c.bounced, 0) AS bounced, COALESCE(c.complained, 0) AS complained,
         COALESCE(u.unsubscribed, 0) AS unsubscribed
@@ -215,10 +215,6 @@ export class AnalyticsService {
 
     return rows.map(row => ({bucket: row.bucket, ...toCounts(row), unsubscribed: Number(row.unsubscribed)}));
   }
-
-  // ===========================================================================
-  // DELIVERABILITY
-  // ===========================================================================
 
   public static async getDeliverability(query: AnalyticsQuery): Promise<AnalyticsDeliverability> {
     return this.cached('deliverability', query, async () => {
@@ -269,10 +265,6 @@ export class AnalyticsService {
     });
   }
 
-  // ===========================================================================
-  // LEADERBOARDS
-  // ===========================================================================
-
   public static async getLeaderboard(
     query: AnalyticsQuery,
     kind: AnalyticsLeaderboardKind,
@@ -305,6 +297,7 @@ export class AnalyticsService {
         name: true,
         sentAt: true,
         sentCount: true,
+        untrackedCount: true,
         deliveredCount: true,
         openedCount: true,
         clickedCount: true,
@@ -322,6 +315,7 @@ export class AnalyticsService {
       sentAt: c.sentAt?.toISOString() ?? null,
       ...this.toMetrics({
         sent: c.sentCount,
+        untracked: c.untrackedCount,
         delivered: c.deliveredCount,
         opened: c.openedCount,
         clicked: c.clickedCount,
@@ -392,10 +386,6 @@ export class AnalyticsService {
     return mergeLeaderboard(counts, unsubscribes, id => (id && names.get(id)) ?? 'Deleted workflow');
   }
 
-  // ===========================================================================
-  // LINKS & HEATMAP
-  // ===========================================================================
-
   public static async getLinks(query: AnalyticsQuery): Promise<AnalyticsLinks> {
     return this.cached('links', query, async () => {
       const [links, [total]] = await Promise.all([
@@ -457,10 +447,6 @@ export class AnalyticsService {
       };
     });
   }
-
-  // ===========================================================================
-  // AUDIENCE
-  // ===========================================================================
 
   /** Contacts are not tied to a stream, so the stream filter does not apply here */
   public static async getAudience(query: AnalyticsQuery): Promise<AnalyticsAudience> {
@@ -534,18 +520,14 @@ export class AnalyticsService {
     }));
   }
 
-  // ===========================================================================
-  // CUSTOM EVENTS
-  // ===========================================================================
-
   public static async getTopEvents(query: AnalyticsQuery): Promise<AnalyticsTopEvents> {
     const scoped = {...query, stream: 'ALL' as const};
     return this.cached('events', scoped, async () => {
       const previous = this.previousPeriod(scoped);
-      // Plunk's own email.* and contact.* events are covered by the rest of the page
+      // Plunk's own email and subscription events are covered by the rest of the page
       const custom: Prisma.EventWhereInput = {
         projectId: scoped.projectId,
-        NOT: [{name: {startsWith: 'email.'}}, {name: {startsWith: 'contact.'}}],
+        NOT: [{name: {startsWith: 'email.'}}, {name: {in: [...SUBSCRIPTION_EVENTS]}}],
       };
 
       const current = await prisma.event.groupBy({
@@ -577,10 +559,6 @@ export class AnalyticsService {
     });
   }
 
-  // ===========================================================================
-  // CACHE
-  // ===========================================================================
-
   private static async cached<T>(kind: string, query: AnalyticsQuery, compute: () => Promise<T>): Promise<T> {
     const key = Keys.Analytics.query(
       query.projectId,
@@ -599,10 +577,6 @@ export class AnalyticsService {
     return value;
   }
 }
-
-// =============================================================================
-// SQL BUILDING BLOCKS
-// =============================================================================
 
 /**
  * createdAt columns are `timestamp` holding UTC. Bounds are passed as UTC timestamps of
@@ -677,6 +651,7 @@ function eventStreamFilter(stream: AnalyticsStream): Prisma.Sql {
 
 const COUNT_COLUMNS = Prisma.sql`
   COUNT(e."sentAt") AS sent,
+  COUNT(e."sentAt") FILTER (WHERE e."tracked" = false) AS untracked,
   COUNT(e."deliveredAt") AS delivered,
   COUNT(e."openedAt") AS opened,
   COUNT(e."clickedAt") AS clicked,
@@ -684,17 +659,14 @@ const COUNT_COLUMNS = Prisma.sql`
   COUNT(e."complainedAt") AS complained
 `;
 
-// =============================================================================
-// HELPERS
-// =============================================================================
-
 function emptyCounts(): EmailMetricCounts {
-  return {sent: 0, delivered: 0, opened: 0, clicked: 0, bounced: 0, complained: 0, unsubscribed: 0};
+  return {sent: 0, untracked: 0, delivered: 0, opened: 0, clicked: 0, bounced: 0, complained: 0, unsubscribed: 0};
 }
 
 function addCounts(a: EmailMetricCounts, b: EmailMetricCounts): EmailMetricCounts {
   return {
     sent: a.sent + b.sent,
+    untracked: a.untracked + b.untracked,
     delivered: a.delivered + b.delivered,
     opened: a.opened + b.opened,
     clicked: a.clicked + b.clicked,
@@ -707,6 +679,7 @@ function addCounts(a: EmailMetricCounts, b: EmailMetricCounts): EmailMetricCount
 function toCounts(row: CountRow): Omit<EmailMetricCounts, 'unsubscribed'> {
   return {
     sent: Number(row.sent),
+    untracked: Number(row.untracked),
     delivered: Number(row.delivered),
     opened: Number(row.opened),
     clicked: Number(row.clicked),

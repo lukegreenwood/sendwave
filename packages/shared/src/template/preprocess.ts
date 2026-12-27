@@ -29,8 +29,9 @@ const ENTITY_PATTERN = /&(?:lt|gt|quot|apos|amp|nbsp|#34|#39|#160);/g;
 /**
  * A plain variable path and nothing else — no filters, operators, quotes or brackets.
  * Used to detect the legacy `{{first name}}` form, which Liquid cannot express.
+ * Letters and digits of any script count, since names come from CSV headers.
  */
-const BARE_PATH = /^[A-Za-z_][\w .-]*$/;
+const BARE_PATH = /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_ .-]*$/u;
 
 /** `{% raw %}` content must survive verbatim, so preprocessing skips over it. */
 const RAW_TAG = /^\s*raw\s*$/;
@@ -99,8 +100,8 @@ function splitDefaults(expression: string): string[] {
 }
 
 /**
- * Quote a legacy `?? fallback` operand. The old renderer always treated the fallback
- * as a literal string, so it stays quoted rather than being resolved as a variable —
+ * Quote a `?? fallback` operand. The fallback is a literal string, as in the legacy
+ * renderer, so it stays quoted rather than being resolved as a variable —
  * `{{plan ?? free}}` keeps rendering "free" and not the (missing) `free` variable.
  * Authors who want a variable fallback can use Liquid's `| default:` directly.
  */
@@ -129,7 +130,7 @@ function toLiquidLiteral(raw: string): string {
 /**
  * Route a key containing spaces through the scope alias. `{{first name}}` becomes
  * `{{ __plunk["first name"] }}` and `{{profile.first name}}` becomes
- * `{{ __plunk["profile"]["first name"] }}`, mirroring how the old renderer resolved
+ * `{{ __plunk["profile"]["first name"] }}`, mirroring how the legacy renderer resolves
  * dotted paths segment by segment.
  */
 function rewriteSpacedPath(expression: string): string {
@@ -155,7 +156,7 @@ function rewriteOutput(inner: string): string {
   const decoded = decodeEntities(inner);
   const {prefix, body, suffix} = splitTrimMarkers(decoded);
 
-  // The old renderer replaced `{{}}` with an empty string; Liquid rejects it outright.
+  // `{{}}` renders as an empty string, as in the legacy renderer; Liquid rejects it outright.
   if (body.trim().length === 0) {
     return '';
   }
@@ -172,7 +173,7 @@ function rewriteOutput(inner: string): string {
 }
 
 /**
- * Bridge Plunk's historic template syntax to Liquid, and undo the escaping the
+ * Bridge Plunk's legacy template syntax to Liquid, and undo the escaping the
  * rich-text editor applies to markup typed inside `{{ }}` / `{% %}`.
  *
  * Runs once per template at parse time, never per recipient.

@@ -1,91 +1,48 @@
 import Link from 'next/link';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'framer-motion';
-import {DASHBOARD_URI, WIKI_URI} from '../../lib/constants';
+import {FEATURES, featureHref, type Feature} from '../../content/features';
+import {DASHBOARD_URI, GITHUB_STARS_K, REPO_URL, SIGNUP_HREF, SIGNUP_LABEL, WIKI_URI} from '../../lib/constants';
 import Image from 'next/image';
 import logo from '../../../public/assets/logo.svg';
-import {ArrowRight, Bot, ChevronDown, GitBranch, Inbox, Mail, Megaphone, Send, Server, Timer, Users} from 'lucide-react';
+import {
+  ArrowRight,
+  Bot,
+  ChevronDown,
+  Inbox,
+  Layers,
+  type LucideIcon,
+  Mail,
+  Megaphone,
+  Send,
+  Server,
+  Timer,
+  Workflow,
+} from 'lucide-react';
+import {EASE} from '../../lib/motion';
 
-interface FeatureLink {
-  title: string;
-  description: string;
-  href: string;
-  icon: React.ReactNode;
-}
-
-/**
- * The features menu, flat.
- *
- * It used to group six items under four mono headings with rules under each,
- * two of which held a single item, so the panel was mostly scaffolding. Six
- * links read fine on their own in two columns; order is row-major, so the
- * automation and audience features lead.
- */
-const features: FeatureLink[] = [
-  {
-    title: 'Transactional email',
-    description: 'Send from your app with one API call',
-    href: '/features/transactional-email',
-    icon: <Send className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'Scheduling and throttling',
-    description: 'Send later, or at most once a day',
-    href: '/features/scheduling-and-throttling',
-    icon: <Timer className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'Campaigns',
-    description: 'Newsletters and product updates',
-    href: '/features/campaigns',
-    icon: <Megaphone className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'Workflows',
-    description: 'Automate email from product events',
-    href: '/features/workflows',
-    icon: <GitBranch className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'Segments',
-    description: 'Audiences that stay up to date',
-    href: '/features/segments',
-    icon: <Users className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'Email editor',
-    description: 'Visual and HTML in one editor',
-    href: '/features/email-editor',
-    icon: <Mail className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'Inbound email',
-    description: 'Receive email at your domain',
-    href: '/features/inbound-email',
-    icon: <Inbox className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'SMTP',
-    description: 'Send from any existing client',
-    href: '/features/smtp',
-    icon: <Server className="h-4 w-4" strokeWidth={1.75} />,
-  },
-  {
-    title: 'MCP server',
-    description: 'Let your agent run your email',
-    href: '/features/mcp',
-    icon: <Bot className="h-4 w-4" strokeWidth={1.75} />,
-  },
-];
+const FEATURE_ICONS: Record<Feature['slug'], LucideIcon> = {
+  'transactional-email': Send,
+  'scheduling-and-throttling': Timer,
+  campaigns: Megaphone,
+  workflows: Workflow,
+  segments: Layers,
+  'email-editor': Mail,
+  'inbound-email': Inbox,
+  smtp: Server,
+  mcp: Bot,
+};
 
 /**
  * One row in the features menu. Hover and keyboard focus get the same quiet
  * feedback: a pale row and an icon tile that turns white against it.
  */
-function FeatureRow({item, onNavigate}: {item: FeatureLink; onNavigate: () => void}) {
+function FeatureRow({item, onNavigate}: {item: Feature; onNavigate: () => void}) {
+  const Icon = FEATURE_ICONS[item.slug];
+
   return (
     <Link
-      href={item.href}
+      href={featureHref(item)}
       onClick={onNavigate}
       className={
         'group/row flex items-center gap-3 rounded-xl p-3 transition-colors hover:bg-tile focus-visible:bg-tile focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900'
@@ -97,7 +54,7 @@ function FeatureRow({item, onNavigate}: {item: FeatureLink; onNavigate: () => vo
           'flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-700 transition-colors group-hover/row:bg-white group-hover/row:shadow-fragment group-focus-visible/row:bg-white'
         }
       >
-        {item.icon}
+        <Icon className="h-4 w-4" strokeWidth={1.75} />
       </span>
       <span className={'min-w-0'}>
         <span className={'block text-ui font-semibold text-neutral-900'}>{item.title}</span>
@@ -107,7 +64,7 @@ function FeatureRow({item, onNavigate}: {item: FeatureLink; onNavigate: () => vo
   );
 }
 
-/** GitHub's mark; lucide no longer ships brand icons. */
+/** GitHub's mark; lucide ships no brand icons. */
 function GitHubMark({className}: {className?: string}) {
   return (
     <svg className={className} fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -120,11 +77,7 @@ function GitHubMark({className}: {className?: string}) {
   );
 }
 
-const REPO_URL = 'https://github.com/useplunk/plunk';
 
-/**
- *
- */
 export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [featuresOpen, setFeaturesOpen] = useState(false);
@@ -159,9 +112,7 @@ export default function Navbar() {
 
   /**
    * Escape closes and returns focus to the trigger, and a click anywhere
-   * outside dismisses. Previously the panel opened on mouseenter alone: it had
-   * no click handler, no aria-expanded and no key handling, so a keyboard user
-   * could not open it at all.
+   * outside dismisses.
    */
   useEffect(() => {
     if (!featuresOpen) return;
@@ -194,7 +145,7 @@ export default function Navbar() {
               <div className="flex flex-shrink-0 items-center">
                 <Link href={'/'} className={'flex items-center gap-x-3'}>
                   <div className={'relative h-8 w-8'}>
-                    <Image src={logo} alt={'Plunk logo'} fill className={'object-contain'} />
+                    <Image src={logo} alt={'Plunk logo'} fill className={'object-contain dark:invert'} />
                   </div>
                   <span className={'sr-only'}>Plunk</span>
                 </Link>
@@ -244,24 +195,23 @@ export default function Navbar() {
                         initial={{opacity: 0, y: -6}}
                         animate={{opacity: 1, y: 0}}
                         exit={{opacity: 0, y: -6}}
-                        transition={{duration: 0.18, ease: [0.22, 1, 0.36, 1]}}
+                        transition={{duration: 0.18, ease: EASE}}
                         // The 12px gap below the trigger is padding on this
                         // wrapper rather than a margin on the card, so the
                         // pointer stays inside the hover region while it travels
-                        // from the button to the panel. As a margin it was a dead
-                        // zone: crossing it fired mouseleave and shut the menu
-                        // before you could reach an item.
+                        // from the button to the panel. A margin would be a dead
+                        // zone: crossing it fires mouseleave and shuts the menu.
                         className={'absolute left-0 top-full z-50 pt-3'}
                       >
                         <div
                           className={
-                            'w-[38rem] max-w-[calc(100vw-3rem)] rounded-card border border-neutral-200 bg-white p-2 shadow-[0_12px_32px_-16px_rgba(23,23,23,0.22)]'
+                            'elevated w-[38rem] max-w-[calc(100vw-3rem)] rounded-card border border-neutral-200 bg-white p-2 shadow-[0_12px_32px_-16px_rgba(23,23,23,0.22)] dark:shadow-panel'
                           }
                         >
                           <ul className={'grid grid-cols-2 gap-1'}>
-                            {features.map(item => (
+                            {FEATURES.map(item => (
                               // An odd count would leave the last cell empty; let it take the row
-                              <li key={item.href} className={'odd:last:col-span-2'}>
+                              <li key={item.slug} className={'odd:last:col-span-2'}>
                                 <FeatureRow item={item} onNavigate={closeFeatures} />
                               </li>
                             ))}
@@ -326,19 +276,17 @@ export default function Navbar() {
             </div>
 
             <div className="hidden items-center gap-6 md:flex">
-              {/* The star count is the one stat from the old hero strip worth
-                  keeping, and it belongs next to the repository it counts. */}
               <a
                 href={REPO_URL}
                 target={'_blank'}
                 rel={'noopener noreferrer'}
-                aria-label={'Plunk on GitHub, 5,000+ stars'}
+                aria-label={`Plunk on GitHub, ${GITHUB_STARS_K},000+ stars`}
                 className={
                   'inline-flex items-center gap-2 text-ui font-medium text-neutral-600 transition hover:text-neutral-900'
                 }
               >
                 <GitHubMark className={'h-4 w-4'} />
-                <span className={'tabular-nums'}>5k</span>
+                <span className={'tabular-nums'}>{`${GITHUB_STARS_K}k`}</span>
               </a>
               <a
                 href={`${DASHBOARD_URI}/auth/login`}
@@ -349,12 +297,12 @@ export default function Navbar() {
               <motion.a
                 whileHover={{scale: 1.02}}
                 whileTap={{scale: 0.98}}
-                href={`${DASHBOARD_URI}/auth/signup`}
+                href={SIGNUP_HREF}
                 className={
                   'rounded-full bg-neutral-900 px-6 py-2.5 text-ui font-semibold text-white transition hover:bg-neutral-800'
                 }
               >
-                Start for free
+                {SIGNUP_LABEL}
               </motion.a>
             </div>
 
@@ -397,16 +345,15 @@ export default function Navbar() {
         <AnimatePresence>
           {mobileOpen && (
             <motion.div
-              // aria-controls on the trigger already pointed at "mobile-menu",
-              // but nothing carried that id, so the reference dangled. The key
-              // is what lets AnimatePresence run the exit and unmount it.
+              // The id is the target of the trigger's aria-controls. The key is
+              // what lets AnimatePresence run the exit and unmount it.
               key={'mobile-menu'}
               id={'mobile-menu'}
               initial={{height: 0, opacity: 0}}
               animate={{height: 'auto', opacity: 1}}
               exit={{height: 0, opacity: 0}}
               transition={{duration: 0.2}}
-              className="absolute left-0 top-full z-50 w-full overflow-hidden border-t border-neutral-100 bg-white shadow-lg md:hidden"
+              className="elevated absolute left-0 top-full z-50 w-full overflow-hidden border-t border-neutral-100 bg-white shadow-lg md:hidden"
             >
               <motion.div
                 initial={{opacity: 0}}
@@ -417,8 +364,8 @@ export default function Navbar() {
               >
                 <p className={'px-3 pb-1 pt-1 text-label font-semibold text-neutral-500'}>Features</p>
                 <ul className={'mb-3'}>
-                  {features.map(item => (
-                    <li key={item.href}>
+                  {FEATURES.map(item => (
+                    <li key={item.slug}>
                       <FeatureRow item={item} onNavigate={() => setMobileOpen(false)} />
                     </li>
                   ))}
@@ -457,7 +404,7 @@ export default function Navbar() {
                 >
                   <GitHubMark className={'h-4 w-4'} />
                   GitHub
-                  <span className={'text-neutral-500 tabular-nums'}>5,000+ stars</span>
+                  <span className={'text-neutral-500 tabular-nums'}>{GITHUB_STARS_K},000+ stars</span>
                 </a>
 
                 <div className="border-t border-neutral-200 pt-4">
@@ -468,10 +415,10 @@ export default function Navbar() {
                     Sign in
                   </a>
                   <a
-                    href={`${DASHBOARD_URI}/auth/signup`}
+                    href={SIGNUP_HREF}
                     className="mt-2 block rounded-full bg-neutral-900 px-4 py-3 text-center text-ui font-semibold text-white transition hover:bg-neutral-800"
                   >
-                    Start for free
+                    {SIGNUP_LABEL}
                   </a>
                 </div>
               </motion.div>

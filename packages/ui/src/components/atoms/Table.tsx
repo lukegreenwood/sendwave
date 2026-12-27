@@ -21,22 +21,11 @@ function TableBody({className, ref, ...props}: React.ComponentProps<'tbody'>) {
 }
 TableBody.displayName = 'TableBody';
 
-function TableFooter({className, ref, ...props}: React.ComponentProps<'tfoot'>) {
-  return (
-    <tfoot
-      ref={ref}
-      className={cn('border-t bg-neutral-50 font-medium [&>tr]:last:border-b-0', className)}
-      {...props}
-    />
-  );
-}
-TableFooter.displayName = 'TableFooter';
-
 function TableRow({className, ref, ...props}: React.ComponentProps<'tr'>) {
   return (
     <tr
       ref={ref}
-      className={cn('border-b transition-colors hover:bg-neutral-50 data-[state=selected]:bg-neutral-100', className)}
+      className={cn('border-b transition-colors hover:bg-hover data-[state=selected]:bg-neutral-100', className)}
       {...props}
     />
   );
@@ -62,9 +51,4 @@ function TableCell({className, ref, ...props}: React.ComponentProps<'td'>) {
 }
 TableCell.displayName = 'TableCell';
 
-function TableCaption({className, ref, ...props}: React.ComponentProps<'caption'>) {
-  return <caption ref={ref} className={cn('mt-4 text-sm text-neutral-500', className)} {...props} />;
-}
-TableCaption.displayName = 'TableCaption';
-
-export {Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow};
+export {Table, TableBody, TableCell, TableHead, TableHeader, TableRow};

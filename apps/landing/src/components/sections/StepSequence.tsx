@@ -1,5 +1,6 @@
-import {motion, useReducedMotion} from 'framer-motion';
+import {motion} from 'framer-motion';
 import React from 'react';
+import {EASE} from '../../lib/motion';
 
 export interface Step {
   title: string;
@@ -8,10 +9,9 @@ export interface Step {
 
 /**
  * The number on a step: a small white card with a hairline, the same piece as
- * a step in the snippet graphics, not a solid black dot. The black dots were
- * the only filled circles on the site and read as a template's "1 2 3"; this
- * belongs to the same family as FlowFragment, whose steps are joined by the
- * same 1px line the sequences below use.
+ * a step in the snippet graphics, not a solid black dot (which reads as a
+ * template's "1 2 3"). It belongs to the same family as FlowFragment, whose
+ * steps are joined by the same 1px line the sequences below use.
  */
 export function StepMarker({n}: {n: number}) {
   return (
@@ -36,21 +36,20 @@ export function StepMarker({n}: {n: number}) {
  * stack and the line runs down the left instead.
  */
 export function StepSequence({steps}: {steps: Step[]}) {
-  const still = useReducedMotion();
 
   return (
     <ol className={'grid gap-10 sm:grid-cols-3 sm:gap-8'}>
       {steps.map((step, i) => {
         const last = i === steps.length - 1;
-        const delay = still ? 0 : i * 0.12;
+        const delay = i * 0.12;
 
         return (
           <motion.li
             key={step.title}
-            initial={still ? undefined : {opacity: 0, y: 12}}
-            whileInView={still ? undefined : {opacity: 1, y: 0}}
+            initial={{opacity: 0, y: 12}}
+            whileInView={{opacity: 1, y: 0}}
             viewport={{once: true, margin: '-10%'}}
-            transition={{duration: 0.5, delay, ease: [0.22, 1, 0.36, 1]}}
+            transition={{duration: 0.5, delay, ease: EASE}}
             className={'relative flex gap-5 sm:block'}
           >
             {!last && (
@@ -58,10 +57,10 @@ export function StepSequence({steps}: {steps: Step[]}) {
                 {/* Across, to the next column's marker. */}
                 <motion.span
                   aria-hidden
-                  initial={still ? undefined : {scaleX: 0}}
-                  whileInView={still ? undefined : {scaleX: 1}}
+                  initial={{scaleX: 0}}
+                  whileInView={{scaleX: 1}}
                   viewport={{once: true, margin: '-10%'}}
-                  transition={{duration: 0.6, delay: delay + 0.25, ease: [0.22, 1, 0.36, 1]}}
+                  transition={{duration: 0.6, delay: delay + 0.25, ease: EASE}}
                   className={
                     'absolute left-[2.75rem] right-[-1.25rem] top-4 hidden h-px origin-left bg-neutral-300 sm:block'
                   }

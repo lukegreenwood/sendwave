@@ -1,5 +1,6 @@
 export * from './Navbar';
 export * from './Footer';
+export * from './Page';
 export * from './Mono';
 export * from './sections';
 export * from './home';
@@ -13,3 +14,4 @@ export * from './SectionHeader';
 export * from './SwitchOffer';
 export * from './snippets';
 export * from './tools/ToolPage';
+export * from './ReadingBody';

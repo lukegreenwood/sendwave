@@ -1,13 +1,11 @@
 import {Controller, Middleware, Post} from '@overnightjs/core';
 import type {NextFunction, Request, Response} from 'express';
 import multer, {MulterError} from 'multer';
-import signale from 'signale';
-import {BadRequest} from '../exceptions/index.js';
+import {BadRequest, HttpException} from '../exceptions/index.js';
 import {requireAuth, requireEmailVerified} from '../middleware/auth.js';
+import {requireAnyPermission} from '../middleware/permissions.js';
 import * as S3Service from '../services/S3Service.js';
 import {CatchAsync} from '../utils/asyncHandler.js';
-
-const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
 
 const MAGIC_BYTES: Record<string, Buffer[]> = {
   'image/jpeg': [Buffer.from([0xff, 0xd8, 0xff])],
@@ -30,10 +28,9 @@ const upload = multer({
     fileSize: 10 * 1024 * 1024, // 10MB max file size
   },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+    if (Object.hasOwn(MAGIC_BYTES, file.mimetype)) {
       cb(null, true);
     } else {
-      // Surface the offending mimetype so users see e.g. "image/svg+xml" in the response
       cb(new BadRequest(`Unsupported image type "${file.mimetype}". Allowed: JPEG, PNG, GIF, WebP.`));
     }
   },
@@ -84,15 +81,13 @@ export class Uploads {
    * Upload an image file to S3/Minio
    */
   @Post('image')
-  @Middleware([requireAuth, requireEmailVerified, uploadSingleImage])
+  @Middleware([requireAuth, requireAnyPermission(['templates', 'write'], ['campaigns', 'write']), requireEmailVerified, uploadSingleImage])
   @CatchAsync
   public async uploadImage(req: Request, res: Response, _next: NextFunction) {
     const auth = res.locals.auth;
 
     if (!S3Service.isS3Enabled()) {
-      return res.status(503).json({
-        error: 'File uploads are not enabled. Please configure S3 storage.',
-      });
+      throw new HttpException(503, 'File uploads are not enabled. Please configure S3 storage.');
     }
 
     if (!req.file) {
@@ -103,37 +98,19 @@ export class Uploads {
       throw new BadRequest('File contents do not match the declared image type');
     }
 
-    // Upload file to S3/Minio. Wrap in a dedicated try/catch so we can log the
-    // full error with upload context (filename, mimetype, size, projectId) and
-    // return a sanitized 500 — without masking unrelated server errors that
-    // would otherwise be caught by the global handler.
-    try {
-      const result = await S3Service.uploadFile({
-        file: req.file.buffer,
-        filename: req.file.originalname,
-        contentType: req.file.mimetype,
-        projectId: auth.projectId!,
-      });
+    const result = await S3Service.uploadFile({
+      file: req.file.buffer,
+      filename: req.file.originalname,
+      contentType: req.file.mimetype,
+      projectId: auth.projectId,
+    });
 
-      return res.status(200).json({
-        url: result.url,
-        key: result.key,
-        filename: req.file.originalname,
-        contentType: req.file.mimetype,
-        size: req.file.size,
-      });
-    } catch (error) {
-      signale.error('[UPLOADS] Failed to upload image to S3', {
-        error: error instanceof Error ? {name: error.name, message: error.message, stack: error.stack} : error,
-        filename: req.file.originalname,
-        contentType: req.file.mimetype,
-        size: req.file.size,
-        projectId: auth.projectId,
-      });
-
-      return res.status(500).json({
-        error: 'Failed to upload image. Please try again.',
-      });
-    }
+    return res.status(200).json({
+      url: result.url,
+      key: result.key,
+      filename: req.file.originalname,
+      contentType: req.file.mimetype,
+      size: req.file.size,
+    });
   }
 }

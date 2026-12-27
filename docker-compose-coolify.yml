@@ -85,24 +85,11 @@ services:
   plunk:
     build:
       context: .
-      dockerfile: Dockerfile.coolify
+      dockerfile: Dockerfile
       # Single-arch build - matches the host VPS (linux/amd64).
       # Coolify will build this on each deploy instead of pulling a prebuilt image.
       platforms:
         - linux/amd64
-      args:
-        # ===========================================================
-        # Build-time URL configuration
-        # ===========================================================
-        # Next.js inlines `process.env.NEXT_PUBLIC_*` at build time, so these
-        # MUST be passed as build args - they can't be set at runtime.
-        # Reads from the same NEXT_PUBLIC_* vars you set in Coolify.
-        # Falls back to useplunk.com placeholders so the runtime URL
-        # replacement script can swap them via *_DOMAIN env vars below.
-        API_URI: ${NEXT_PUBLIC_API_URI:-https://next-api.useplunk.com}
-        DASHBOARD_URI: ${NEXT_PUBLIC_DASHBOARD_URI:-https://next-app.useplunk.com}
-        LANDING_URI: ${NEXT_PUBLIC_LANDING_URI:-https://www.useplunk.com}
-        WIKI_URI: ${NEXT_PUBLIC_WIKI_URI:-https://docs.useplunk.com}
     container_name: plunk
     restart: unless-stopped
     environment:
