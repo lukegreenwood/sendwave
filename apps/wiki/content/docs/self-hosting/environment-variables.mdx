@@ -117,6 +117,8 @@ The optional SMTP relay lets you send emails through Plunk via the SMTP protocol
 | `PORT_SECURE`     | No       | Host port for SMTPS (implicit TLS), also shown in the dashboard. | `465`       |
 | `PORT_SUBMISSION` | No       | Host port for SMTP submission (STARTTLS), also shown in the dashboard. | `587`       |
 | `MAX_RECIPIENTS`  | No       | Maximum number of recipients per email sent over SMTP. | `5`         |
+| `SMTP_ALIAS_PASSWORD` | No | Short SMTP password for clients that can't store a full API key. Set it together with `SMTP_ALIAS_SECRET`. | - |
+| `SMTP_ALIAS_SECRET` | No | Secret API key used when a client signs in with `SMTP_ALIAS_PASSWORD`. The two must differ. | - |
 
 ## OAuth
 
