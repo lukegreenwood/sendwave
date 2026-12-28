@@ -54,7 +54,7 @@ export APP_NAME="${APP_NAME:-Plunk}"
 # Generate nginx configuration from template
 echo "📝 Generating nginx configuration..."
 
-envsubst '${NGINX_PORT} ${API_DOMAIN} ${DASHBOARD_DOMAIN} ${LANDING_DOMAIN} ${WIKI_DOMAIN} ${SMTP_DOMAIN}' \
+envsubst '${NGINX_PORT} ${API_DOMAIN} ${DASHBOARD_DOMAIN} ${DASHBOARD_URI} ${LANDING_DOMAIN} ${WIKI_DOMAIN} ${SMTP_DOMAIN}' \
     < /app/docker/nginx/nginx.conf.template \
     > "${NGINX_CONF_D}/plunk.conf"
 

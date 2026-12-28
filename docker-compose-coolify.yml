@@ -6,7 +6,7 @@ version: '3.8'
 # Uses subdomain-based routing:
 #   - api.example.com -> API Server
 #   - app.example.com -> Web Dashboard
-#   - www.example.com -> Landing Page
+#   - www.example.com -> Redirect to the dashboard
 #   - docs.example.com -> Documentation
 #   - smtp.example.com -> SMTP Relay Server (ports 465, 587)
 #
@@ -203,7 +203,6 @@ services:
       # Optional: Expose individual service ports for debugging
       # - "8080:8080"  # API
       # - "3000:3000"  # Web
-      # - "4000:4000"  # Landing
       # - "1000:1000"  # Wiki
 
     # depends_on:
