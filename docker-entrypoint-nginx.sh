@@ -77,7 +77,6 @@ echo "   USE_HTTPS=true"
 # Replace URLs in all Next.js apps using optimized function
 # This uses pre-generated manifests from build time instead of scanning all files
 replace_urls_in_app "web" "/app/apps/web/.next/standalone/apps/web"
-replace_urls_in_app "landing" "/app/apps/landing/.next/standalone/apps/landing"
 replace_urls_in_app "wiki" "/app/apps/wiki/.next/standalone/apps/wiki"
 
 echo "📋 Starting services with PM2..."
@@ -168,25 +167,6 @@ module.exports = {
       }
     },
     {
-      name: 'landing',
-      script: 'apps/landing/server.js',
-      cwd: '/app/apps/landing/.next/standalone',
-      instances: 1,
-      exec_mode: 'fork',
-      autorestart: true,
-      watch: false,
-      env: {
-        NODE_ENV: 'production',
-        PORT: 4000,
-        HOSTNAME: '0.0.0.0',
-        API_URI: '${API_URI}',
-        DASHBOARD_URI: '${DASHBOARD_URI}',
-        LANDING_URI: '${LANDING_URI}',
-        WIKI_URI: '${WIKI_URI}',
-        PLUNK_API_KEY: '${PLUNK_API_KEY:-}'
-      }
-    },
-    {
       name: 'wiki',
       script: 'apps/wiki/server.js',
       cwd: '/app/apps/wiki/.next/standalone',
@@ -215,7 +195,6 @@ echo ""
 echo "🌐 Your Plunk instance will be available at:"
 echo "   API: http://${API_DOMAIN}"
 echo "   Dashboard: http://${DASHBOARD_DOMAIN}"
-echo "   Landing: http://${LANDING_DOMAIN}"
 echo "   Docs: http://${WIKI_DOMAIN}"
 echo ""
 echo "🚀 Starting all services..."

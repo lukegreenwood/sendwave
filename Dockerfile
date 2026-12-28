@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for Plunk
-# Creates a single image containing all applications (API, Worker, Web, Landing, Wiki)
+# Creates a single image containing all applications (API, Worker, Web, Wiki)
 # Use SERVICE environment variable to specify which service to run
 
 # ============================================
@@ -163,15 +163,6 @@ RUN pnpm --filter web sitemap
 # Generate URL replacement manifest for web (build-time optimization)
 RUN generate-url-manifest.sh web /app/apps/web
 
-# Step 5: Copy and build Landing page
-COPY apps/landing ./apps/landing
-RUN --mount=type=cache,target=/app/.turbo,sharing=locked \
-    pnpm turbo build --filter=landing
-# Generate sitemap for landing
-RUN pnpm --filter landing sitemap
-# Generate URL replacement manifest for landing (build-time optimization)
-RUN generate-url-manifest.sh landing /app/apps/landing
-
 # ============================================
 # Stage 3: Production Runtime
 # ============================================
@@ -235,14 +226,6 @@ COPY --from=builder --chown=plunk:nodejs /app/apps/web/.next/static ./apps/web/.
 # Copy URL replacement manifests to standalone directory
 COPY --from=builder --chown=plunk:nodejs /app/apps/web/.next/url-manifest.txt ./apps/web/.next/standalone/apps/web/.next/url-manifest.txt
 COPY --from=builder --chown=plunk:nodejs /app/apps/web/.next/sitemap-manifest.txt ./apps/web/.next/standalone/apps/web/.next/sitemap-manifest.txt
-
-# Landing app - standalone build with static assets
-COPY --from=builder --chown=plunk:nodejs /app/apps/landing/.next/standalone ./apps/landing/.next/standalone
-COPY --from=builder --chown=plunk:nodejs /app/apps/landing/public ./apps/landing/.next/standalone/apps/landing/public
-COPY --from=builder --chown=plunk:nodejs /app/apps/landing/.next/static ./apps/landing/.next/standalone/apps/landing/.next/static
-# Copy URL replacement manifests to standalone directory
-COPY --from=builder --chown=plunk:nodejs /app/apps/landing/.next/url-manifest.txt ./apps/landing/.next/standalone/apps/landing/.next/url-manifest.txt
-COPY --from=builder --chown=plunk:nodejs /app/apps/landing/.next/sitemap-manifest.txt ./apps/landing/.next/standalone/apps/landing/.next/sitemap-manifest.txt
 
 # Wiki app - standalone build with static assets and OpenAPI spec
 COPY --from=builder --chown=plunk:nodejs /app/apps/wiki/.next/standalone ./apps/wiki/.next/standalone
